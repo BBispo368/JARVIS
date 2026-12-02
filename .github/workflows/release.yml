@@ -39,7 +39,9 @@ jobs:
           python-version: "3.12"
       - name: Testes do agente (inclui os que só rodam no Windows)
         working-directory: pc-agent
-        run: python -m unittest -v test_jarvis_agent test_pairing test_tools_pc test_mcp test_desktop test_windows_smoke
+        run: |
+          pip install pystray pillow
+          python -m unittest -v test_jarvis_agent test_pairing test_tools_pc test_mcp test_desktop test_tray test_windows_smoke
       - name: Monta o JarvisAgent.exe
         working-directory: pc-agent
         shell: pwsh
@@ -50,20 +52,26 @@ jobs:
           pip install pyinstaller pystray pillow
           python packaging/make_icon.py packaging/jarvis.ico
           pyinstaller --noconfirm --onefile --noconsole --name JarvisAgent --icon packaging/jarvis.ico --paths . --collect-submodules jarvis_pc --hidden-import pystray._win32 jarvis_agent.py
-      - name: Testa o .exe montado (sobe e responde /info)
+      - name: Testa o .exe montado (sobe e responde /info, com e sem o ícone da bandeja)
         working-directory: pc-agent
         shell: pwsh
         run: |
           $env:JARVIS_NO_SETUP = "1"
-          $p = Start-Process -FilePath dist\JarvisAgent.exe -ArgumentList "--console" -PassThru
-          $ok = $false
-          for ($i = 0; $i -lt 30; $i++) {
-            Start-Sleep -Seconds 2
-            try { $r = Invoke-RestMethod http://127.0.0.1:8765/info; Write-Host ($r | ConvertTo-Json); $ok = $true; break } catch {}
+          foreach ($mode in @("--console", "")) {
+            $args = if ($mode) { @($mode) } else { @() }
+            $p = if ($args.Count) { Start-Process -FilePath dist\JarvisAgent.exe -ArgumentList $args -PassThru } else { Start-Process -FilePath dist\JarvisAgent.exe -PassThru }
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 2
+              if ($p.HasExited) { break }
+              try { $r = Invoke-RestMethod http://127.0.0.1:8765/info; Write-Host "modo '$mode':" ($r | ConvertTo-Json -Compress); $ok = $true; break } catch {}
+            }
+            Start-Sleep -Seconds 3
+            $alive = -not $p.HasExited
+            if ($alive) { Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 2 }
+            Get-Content "$env:APPDATA\Jarvis\agent.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+            if (-not ($ok -and $alive)) { throw "o .exe falhou no modo '$mode' (respondeu: $ok, continuou rodando: $alive)" }
           }
-          Stop-Process -Id $p.Id -Force
-          Get-Content "$env:APPDATA\Jarvis\agent.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
-          if (-not $ok) { throw "o .exe não respondeu em /info" }
       - uses: actions/upload-artifact@v4
         with:
           name: JarvisAgent-exe

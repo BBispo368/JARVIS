@@ -27,7 +27,8 @@ def orb_image(size: int = 64) -> "Image.Image":
     return img
 
 
-def run(runtime: Any) -> None:
+def build_icon(runtime: Any):
+    """Monta o ícone e o menu (sem rodar). Devolve (icon, função de segundo plano)."""
     state = {"update": None}
 
     def notify(title: str, text: str) -> None:
@@ -48,7 +49,8 @@ def run(runtime: Any) -> None:
         if opener:
             opener()
 
-    def check_update(_icon=None, _item=None, silent: bool = False) -> None:
+    # Atenção: ações do menu do pystray só podem ter até 2 parâmetros (icon, item).
+    def check_update(silent: bool = False) -> None:
         try:
             info = updates.check_latest()
         except Exception as e:  # noqa: BLE001
@@ -93,7 +95,7 @@ def run(runtime: Any) -> None:
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(lambda _i: f"Baixar atualização ({state['update']['version']})" if state["update"] else "",
                          download_update, visible=lambda _i: bool(state["update"])),
-        pystray.MenuItem("Verificar atualização", check_update),
+        pystray.MenuItem("Verificar atualização", lambda _icon, _item: check_update()),
         pystray.MenuItem("Abrir pasta de configuração", open_config),
         pystray.MenuItem("Iniciar com o Windows", toggle_autostart, checked=autostart_checked, visible=windows_exe),
         pystray.MenuItem("Desinstalar", uninstall, visible=windows_exe),
@@ -113,6 +115,12 @@ def run(runtime: Any) -> None:
                 icon.update_menu()
             except Exception:  # noqa: BLE001
                 return
+
+    return icon, background
+
+
+def run(runtime: Any) -> None:
+    icon, background = build_icon(runtime)
 
     def setup(i) -> None:
         i.visible = True
