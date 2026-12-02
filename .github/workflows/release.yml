@@ -42,11 +42,14 @@ jobs:
         run: python -m unittest -v test_jarvis_agent test_pairing test_tools_pc test_windows_smoke
       - name: Monta o JarvisAgent.exe
         working-directory: pc-agent
+        shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           python -m pip install --upgrade pip
           pip install pyinstaller pystray pillow
-          python build/make_icon.py build/jarvis.ico
-          pyinstaller --noconfirm --onefile --noconsole --name JarvisAgent --icon build/jarvis.ico --paths . --collect-submodules jarvis_pc --hidden-import pystray._win32 jarvis_agent.py
+          python packaging/make_icon.py packaging/jarvis.ico
+          pyinstaller --noconfirm --onefile --noconsole --name JarvisAgent --icon packaging/jarvis.ico --paths . --collect-submodules jarvis_pc --hidden-import pystray._win32 jarvis_agent.py
       - name: Testa o .exe montado (sobe e responde /info)
         working-directory: pc-agent
         shell: pwsh
