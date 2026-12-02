@@ -48,6 +48,14 @@ class PcAgentClient(
         }
     }
 
+    /** Resposta crua de uma ferramenta (ex.: pc_screenshot devolve {"image": base64, "mime": ...}). */
+    suspend fun runRaw(name: String, input: JSONObject = JSONObject()): JSONObject = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("input", input).toString().toRequestBody(JSON)
+        val json = call(request("tools/$name").post(body).build())
+        if (!json.optBoolean("ok")) throw IOException(json.optString("error").ifBlank { "erro no PC" })
+        json
+    }
+
     internal suspend fun runTool(name: String, input: JSONObject): ToolResult = withContext(Dispatchers.IO) {
         val body = JSONObject().put("input", input).toString().toRequestBody(JSON)
         val json = try {
@@ -131,7 +139,7 @@ class RemoteTool(
     override val description: String,
     override val inputSchema: JSONObject,
     override val label: String,
-    private val client: PcAgentClient,
+    val client: PcAgentClient,
 ) : JarvisTool {
     override suspend fun execute(input: JSONObject): ToolResult = client.runTool(name, input)
 }

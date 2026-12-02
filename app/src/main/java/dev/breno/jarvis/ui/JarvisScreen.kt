@@ -50,6 +50,7 @@ fun JarvisScreen(
     onConversationModeChange: (Boolean) -> Unit,
     onPcStatusTap: () -> Unit,
     onOpenSettings: () -> Unit,
+    onHandsFreeChange: (Boolean) -> Unit = {},
     onOpenUpdate: (String) -> Unit = {},
     onDismissUpdate: () -> Unit = {},
 ) {
@@ -117,11 +118,22 @@ fun JarvisScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(bottom = 12.dp),
         ) {
-            Text("Modo conversa", color = JarvisColors.TextMuted, fontSize = 14.sp)
-            Spacer(Modifier.padding(horizontal = 6.dp))
+            Text("Conversa", color = JarvisColors.TextMuted, fontSize = 14.sp)
+            Spacer(Modifier.width(6.dp))
             Switch(
                 checked = state.conversationMode,
                 onCheckedChange = onConversationModeChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = JarvisColors.Background,
+                    checkedTrackColor = JarvisColors.Cyan,
+                ),
+            )
+            Spacer(Modifier.width(18.dp))
+            Text("Mãos livres", color = JarvisColors.TextMuted, fontSize = 14.sp)
+            Spacer(Modifier.width(6.dp))
+            Switch(
+                checked = state.settings.handsFree,
+                onCheckedChange = onHandsFreeChange,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = JarvisColors.Background,
                     checkedTrackColor = JarvisColors.Cyan,
@@ -178,7 +190,7 @@ private fun MessageBubble(message: ChatMessage) {
 private fun StatusText(state: JarvisUiState) {
     val status = state.activity?.takeIf { state.status != JarvisStatus.IDLE }?.let { "$it…" }
         ?: when (state.status) {
-            JarvisStatus.IDLE -> "Toque para falar"
+            JarvisStatus.IDLE -> if (state.waitingWakeWord) "Diga \"Jarvis\"… ou toque para falar" else "Toque para falar"
             JarvisStatus.LISTENING -> "Ouvindo…"
             JarvisStatus.THINKING -> "Pensando…"
             JarvisStatus.SPEAKING -> "Falando… (toque pra interromper)"

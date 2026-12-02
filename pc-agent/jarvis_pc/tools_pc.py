@@ -778,6 +778,10 @@ def build(cfg: Dict[str, Any], runtime: Any) -> List[Tool]:
              obj_schema({"query": {"type": "string", "description": "Música, artista ou vídeo"},
                          "service": {"type": "string", "enum": ["youtube", "spotify"]}}), tool_play_music),
     ]
+    from .screen import tool_screenshot  # noqa: PLC0415
+    tools.append(Tool("pc_screenshot", "Olhando a tela do PC",
+                      "Tira um print da tela (uso interno do celular para descrever a tela).",
+                      obj_schema({}), tool_screenshot))
     if runtime is not None:
         tools += make_reminder_tools(runtime)
         routine = make_routine_tool(cfg, runtime)

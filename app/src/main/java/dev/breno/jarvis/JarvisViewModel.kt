@@ -13,7 +13,11 @@ import dev.breno.jarvis.memory.MemoryStore
 import dev.breno.jarvis.tools.CalendarTools
 import dev.breno.jarvis.tools.ContactTools
 import dev.breno.jarvis.tools.DeviceTools
+import dev.breno.jarvis.tools.DescribeScreenTool
+import dev.breno.jarvis.tools.VisionDescriber
+import dev.breno.jarvis.tools.WakePcTool
 import dev.breno.jarvis.tools.WebSearcher
+import dev.breno.jarvis.pc.RemoteTool
 import dev.breno.jarvis.tools.WebTools
 import org.json.JSONObject
 import java.io.File
@@ -35,6 +39,12 @@ import dev.breno.jarvis.tools.PhoneTools
 import dev.breno.jarvis.voice.SentenceSplitter
 import dev.breno.jarvis.voice.SpeechListener
 import dev.breno.jarvis.voice.VoiceSpeaker
+import dev.breno.jarvis.voice.WakeWord
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -87,7 +97,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
     private val listener = SpeechListener(application, object : SpeechListener.Callbacks {
         override fun onListeningStarted() {
-            _state.update { it.copy(error = null) }
+            if (!wakeMode) _state.update { it.copy(error = null) }
         }
 
         override fun onMicLevel(level: Float) {
@@ -95,22 +105,99 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onPartialResult(text: String) {
+            if (wakeMode) return
             if (_state.value.status == JarvisStatus.LISTENING) _state.update { it.copy(partialTranscript = text) }
         }
 
         override fun onFinalResult(text: String) {
+            if (wakeMode) return onWakeResult(text)
             if (_state.value.status == JarvisStatus.LISTENING) sendToClaude(text)
         }
 
         override fun onNoSpeech() {
+            if (wakeMode) return onWakeEnded(failed = false)
             // Silêncio: volta pro ocioso sem mensagem de erro.
             if (_state.value.status == JarvisStatus.LISTENING) goIdle()
         }
 
         override fun onError(message: String) {
+            if (wakeMode) return onWakeEnded(failed = true, message = message)
             if (_state.value.status == JarvisStatus.LISTENING) goIdle(error = message)
         }
     })
+
+    // ---------------------------------------------------------- mãos livres
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var wakeMode = false
+    private var wakeFailures = 0
+    private var foreground = false
+    private val wakeRunnable = Runnable { maybeStartWake() }
+
+    fun setHandsFree(enabled: Boolean) {
+        val updated = settings.copy(handsFree = enabled)
+        settingsStore.save(updated)
+        _state.update { it.copy(settings = updated) }
+        wakeFailures = 0
+        if (enabled) scheduleWake(100) else stopWake()
+    }
+
+    /** A Activity avisa quando está visível: mãos livres só funciona com o app aberto. */
+    fun setForeground(visible: Boolean) {
+        foreground = visible
+        if (visible) scheduleWake(300) else stopWake()
+    }
+
+    private fun scheduleWake(delayMs: Long) {
+        mainHandler.removeCallbacks(wakeRunnable)
+        if (settings.handsFree) mainHandler.postDelayed(wakeRunnable, delayMs)
+    }
+
+    private fun maybeStartWake() {
+        val s = _state.value
+        val micOk = ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!settings.handsFree || !foreground || wakeMode || s.status != JarvisStatus.IDLE || s.showSettings ||
+            settings.activeKey.isBlank() || !micOk || !listener.isAvailable()
+        ) return
+        wakeMode = true
+        _state.update { it.copy(waitingWakeWord = true) }
+        listener.start()
+    }
+
+    private fun stopWake() {
+        mainHandler.removeCallbacks(wakeRunnable)
+        if (wakeMode) {
+            wakeMode = false
+            listener.cancel()
+        }
+        _state.update { it.copy(waitingWakeWord = false) }
+    }
+
+    private fun onWakeResult(text: String) {
+        wakeMode = false
+        wakeFailures = 0
+        _state.update { it.copy(waitingWakeWord = false) }
+        val command = WakeWord.extract(text)
+        when {
+            command == null -> scheduleWake(150)            // falou outra coisa: continua esperando
+            command.isBlank() -> startListening()           // "Jarvis!" -> agora ouve o pedido
+            else -> sendToClaude(command)                   // "Jarvis, que horas são?"
+        }
+    }
+
+    private fun onWakeEnded(failed: Boolean, message: String? = null) {
+        wakeMode = false
+        _state.update { it.copy(waitingWakeWord = false) }
+        if (!failed) return scheduleWake(150)
+        wakeFailures++
+        if (wakeFailures >= 5) {
+            _state.update { it.copy(error = "Mãos livres pausado: ${message ?: "erro no microfone"}. Toque no orb para tentar de novo.") }
+            wakeFailures = 0
+            return
+        }
+        scheduleWake(minOf(30_000L, 1000L shl wakeFailures))
+    }
 
     private val speaker = VoiceSpeaker(
         context = application,
@@ -136,7 +223,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     /** Toque no orb (a Activity só chama isso com a permissão de microfone concedida). */
     fun onOrbTapped() {
         when (_state.value.status) {
-            JarvisStatus.IDLE -> startListening()
+            JarvisStatus.IDLE -> {
+                stopWake()
+                startListening()
+            }
             JarvisStatus.LISTENING -> {
                 listener.cancel()
                 goIdle()
@@ -161,6 +251,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     // ----------------------------------------------------------- ajustes
 
     fun openSettings() {
+        stopWake()
         if (_state.value.status == JarvisStatus.LISTENING) listener.cancel()
         if (_state.value.status == JarvisStatus.SPEAKING) speaker.stop()
         abortTurnIfRunning()
@@ -171,6 +262,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     fun closeSettings() {
         discoveryJob?.cancel()
         _state.update { it.copy(showSettings = false, discovery = DiscoveryState()) }
+        scheduleWake(300)
     }
 
     fun saveSettings(new: JarvisSettings) {
@@ -338,6 +430,19 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Ferramentas do PC para a IA: o print cru (pc_screenshot) vira "descrever a tela" e, com MACs
+     * conhecidos, entra "ligar o PC" (que funciona justamente com o PC desligado).
+     */
+    private fun pcToolsForModel(): List<JarvisTool> {
+        val visible = pcTools.filter { it.name != "pc_screenshot" }.toMutableList<JarvisTool>()
+        (pcTools.firstOrNull { it.name == "pc_screenshot" } as? RemoteTool)?.let { shot ->
+            visible += DescribeScreenTool(shot.client) { client as? VisionDescriber }
+        }
+        if (settings.pcMacs.isNotBlank()) visible += WakePcTool { settings.pcMacs.split(",") }
+        return visible
+    }
+
     private suspend fun tryFetch(client: PcAgentClient): List<JarvisTool>? = try {
         client.fetchTools()
     } catch (e: CancellationException) {
@@ -357,8 +462,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             goIdle(error = "Este aparelho não tem reconhecimento de voz disponível (instale/ative o app do Google).")
             return
         }
+        mainHandler.removeCallbacks(wakeRunnable)
+        wakeMode = false
         _state.update {
-            it.copy(status = JarvisStatus.LISTENING, partialTranscript = "", micLevel = 0f, error = null)
+            it.copy(status = JarvisStatus.LISTENING, partialTranscript = "", micLevel = 0f, error = null,
+                waitingWakeWord = false)
         }
         listener.start()
     }
@@ -378,7 +486,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         // Fotografia das ferramentas: o conjunto não muda durante o turno.
-        val tools = phoneTools + pcTools
+        val tools = phoneTools + pcToolsForModel()
         val pcOnline = pcTools.isNotEmpty()
         val currentAgent = agent
         val splitter = SentenceSplitter()
@@ -471,6 +579,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 error = error ?: it.error.takeIf { e -> e == MISSING_KEY_ERROR },
             )
         }
+        scheduleWake(400)
     }
 
     // ------------------------------------------------------------ histórico
@@ -505,6 +614,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        mainHandler.removeCallbacksAndMessages(null)
         requestJob?.cancel()
         pcJob?.cancel()
         discoveryJob?.cancel()

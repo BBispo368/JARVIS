@@ -10,7 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -47,6 +49,12 @@ class MainActivity : ComponentActivity() {
         setContent {
             JarvisTheme {
                 val state by viewModel.state.collectAsStateWithLifecycle()
+                // Mãos livres: a tela não apaga enquanto o Jarvis espera a palavra "Jarvis".
+                val keepOn = state.settings.handsFree
+                LaunchedEffect(keepOn) {
+                    if (keepOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
                 if (state.showSettings) {
                     SettingsScreen(
                         initial = state.settings,
@@ -66,12 +74,33 @@ class MainActivity : ComponentActivity() {
                         onConversationModeChange = viewModel::setConversationMode,
                         onPcStatusTap = viewModel::refreshPcTools,
                         onOpenSettings = viewModel::openSettings,
+                        onHandsFreeChange = ::onHandsFreeChange,
                         onOpenUpdate = ::openUrl,
                         onDismissUpdate = viewModel::dismissUpdate,
                     )
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.setForeground(true)
+    }
+
+    override fun onStop() {
+        viewModel.setForeground(false)
+        super.onStop()
+    }
+
+    private val handsFreeMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) viewModel.setHandsFree(true) else viewModel.onPermissionDenied()
+    }
+
+    private fun onHandsFreeChange(enabled: Boolean) {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (enabled && !granted) handsFreeMic.launch(Manifest.permission.RECORD_AUDIO) else viewModel.setHandsFree(enabled)
     }
 
     private fun openUrl(url: String) {

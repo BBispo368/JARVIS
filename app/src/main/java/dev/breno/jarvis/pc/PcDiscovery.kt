@@ -55,7 +55,7 @@ object PcDiscovery {
         found.values.toList()
     }
 
-    private fun broadcastAddresses(): List<InetAddress> = runCatching {
+    fun broadcastAddresses(): List<InetAddress> = runCatching {
         NetworkInterface.getNetworkInterfaces().toList()
             .filter { it.isUp && !it.isLoopback }
             .flatMap { it.interfaceAddresses }

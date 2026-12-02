@@ -39,7 +39,7 @@ jobs:
           python-version: "3.12"
       - name: Testes do agente (inclui os que só rodam no Windows)
         working-directory: pc-agent
-        run: python -m unittest -v test_jarvis_agent test_pairing test_tools_pc test_windows_smoke
+        run: python -m unittest -v test_jarvis_agent test_pairing test_tools_pc test_mcp test_desktop test_windows_smoke
       - name: Monta o JarvisAgent.exe
         working-directory: pc-agent
         shell: pwsh

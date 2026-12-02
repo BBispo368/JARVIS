@@ -32,6 +32,8 @@ data class JarvisSettings(
     val pcMacs: String = "",
     /** Cidade padrão para o clima (vazio = localização do celular). */
     val city: String = "",
+    /** Mãos livres: com o app aberto, fica ouvindo a palavra "Jarvis". */
+    val handsFree: Boolean = false,
 ) {
     /** Chave do provedor escolhido. */
     val activeKey: String get() = if (provider == Provider.GEMINI) geminiKey else apiKey
@@ -63,6 +65,7 @@ class SettingsStore(context: Context) {
         pcName = prefs.getString(KEY_PC_NAME, null).orEmpty(),
         pcMacs = prefs.getString(KEY_PC_MACS, null).orEmpty(),
         city = prefs.getString(KEY_CITY, null).orEmpty(),
+        handsFree = prefs.getBoolean(KEY_HANDS_FREE, false),
     )
 
     fun save(s: JarvisSettings) {
@@ -78,6 +81,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_PC_NAME, s.pcName)
             .putString(KEY_PC_MACS, s.pcMacs)
             .putString(KEY_CITY, s.city.trim())
+            .putBoolean(KEY_HANDS_FREE, s.handsFree)
             .apply()
     }
 
@@ -93,5 +97,6 @@ class SettingsStore(context: Context) {
         const val KEY_PC_NAME = "pc_name"
         const val KEY_PC_MACS = "pc_macs"
         const val KEY_CITY = "city"
+        const val KEY_HANDS_FREE = "hands_free"
     }
 }

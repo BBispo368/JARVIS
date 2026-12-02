@@ -57,4 +57,6 @@ data class JarvisUiState(
     val discovery: DiscoveryState = DiscoveryState(),
     /** Versão nova disponível nos Releases (mostra um aviso no topo). */
     val update: UpdateInfo? = null,
+    /** Mãos livres ativo e esperando a palavra "Jarvis" agora. */
+    val waitingWakeWord: Boolean = false,
 )

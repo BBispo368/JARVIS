@@ -31,6 +31,12 @@ class AgentRuntime:
         #: Rotas extras sem token (ex.: a interface /ui do Jarvis no PC), registradas por outros módulos.
         self.public_routes: List[Callable[[Any, str, str], bool]] = []
         self.tools = agent.build_tools(cfg, runtime=self)
+        self.mcp_servers: List[Any] = []
+        if cfg.get("mcp_servers"):
+            def _start_mcp() -> None:
+                from . import mcp  # noqa: PLC0415
+                self.mcp_servers = mcp.start_all(cfg, self)
+            self.on_start(_start_mcp)
 
     # ------------------------------------------------------------ ciclo de vida
 
@@ -46,6 +52,8 @@ class AgentRuntime:
         self.__dict__.setdefault("_start_hooks", []).append(hook)
 
     def stop(self) -> None:
+        for s in self.mcp_servers:
+            s.stop()
         if self.server:
             self.server.shutdown()
             self.server.server_close()
@@ -161,6 +169,13 @@ def main(argv: Optional[List[str]] = None) -> None:
     if args.uninstall_autostart:
         agent.uninstall_autostart()
         return
+
+    if agent.SYSTEM == "Windows":
+        try:  # coordenadas e prints certos em telas com escala (125%, 150%…)
+            import ctypes  # noqa: PLC0415
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:  # noqa: BLE001
+            pass
 
     cfg = agent.load_config(args.config)
     runtime = AgentRuntime(cfg, args.config.resolve())

@@ -12,6 +12,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import dev.breno.jarvis.tools.VisionDescriber
 import dev.breno.jarvis.tools.WebSearcher
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -51,7 +52,28 @@ class ClaudeClient(
     private val model: String,
     private val http: OkHttpClient = defaultHttpClient(),
     private val apiUrl: String = API_URL,
-) : MessagesApi, WebSearcher {
+) : MessagesApi, WebSearcher, VisionDescriber {
+
+    override suspend fun describeImage(prompt: String, mime: String, base64: String): String = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) throw ClaudeException("Chave da API do Claude não configurada.")
+        val content = JSONArray()
+            .put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", mime).put("data", base64)))
+            .put(JSONObject().put("type", "text").put("text", prompt))
+        val body = JSONObject().put("model", model).put("max_tokens", 2048)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
+            .put("output_config", JSONObject().put("effort", "low"))
+        val request = Request.Builder().url(apiUrl).header("x-api-key", apiKey).header("anthropic-version", API_VERSION)
+            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
+        val (code, raw) = try {
+            http.newCall(request).execute().use { it.code to it.body.string() }
+        } catch (e: IOException) {
+            throw ClaudeException("Falha de rede: ${e.message}", e)
+        }
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: throw ClaudeException("Resposta inválida (HTTP $code).")
+        if (code !in 200..299) throw ClaudeException("Erro da API ($code): ${json.optJSONObject("error")?.optString("message").orEmpty()}")
+        extractText(json.optJSONArray("content") ?: JSONArray()).ifBlank { throw ClaudeException("A descrição voltou vazia.") }
+    }
+
 
     /** Pesquisa com a ferramenta de servidor web_search (chamada separada, sem streaming). */
     override suspend fun searchAnswer(question: String): String = withContext(Dispatchers.IO) {

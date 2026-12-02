@@ -833,7 +833,8 @@ def make_handler(token: str, tools: Dict[str, Tool], app: Any = None):
             if self.path == "/health":
                 self._send(200, {"ok": True})
             elif self.path == "/tools":
-                self._send(200, {"tools": [t.describe() for t in tools.values()]})
+                # list(): servidores MCP podem acrescentar ferramentas enquanto isso.
+                self._send(200, {"tools": [t.describe() for t in list(tools.values())]})
             else:
                 self._send(404, {"ok": False, "error": "rota inexistente"})
 
