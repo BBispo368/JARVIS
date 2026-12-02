@@ -58,8 +58,8 @@ jobs:
         run: |
           $env:JARVIS_NO_SETUP = "1"
           foreach ($mode in @("--console", "")) {
-            $args = if ($mode) { @($mode) } else { @() }
-            $p = if ($args.Count) { Start-Process -FilePath dist\JarvisAgent.exe -ArgumentList $args -PassThru } else { Start-Process -FilePath dist\JarvisAgent.exe -PassThru }
+            $exeArgs = if ($mode) { @($mode) } else { @() }
+            $p = if ($exeArgs.Count) { Start-Process -FilePath dist\JarvisAgent.exe -ArgumentList $exeArgs -PassThru } else { Start-Process -FilePath dist\JarvisAgent.exe -PassThru }
             $ok = $false
             for ($i = 0; $i -lt 30; $i++) {
               Start-Sleep -Seconds 2
