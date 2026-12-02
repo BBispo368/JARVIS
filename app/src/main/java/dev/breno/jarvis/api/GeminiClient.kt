@@ -150,7 +150,7 @@ class GeminiClient(
                 "Responda em português do Brasil, em 2 a 4 frases, com os fatos mais atuais e a data quando importar."))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user")
                 .put("parts", JSONArray().put(JSONObject().put("text", question)))))
-            .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            .put("tools", JSONArray().put(JSONObject().put("googleSearch", JSONObject())))
         generateText(body, "a pesquisa voltou vazia")
     }
 
