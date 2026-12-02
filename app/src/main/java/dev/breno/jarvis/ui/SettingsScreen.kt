@@ -44,6 +44,7 @@ fun SettingsScreen(
     initial: JarvisSettings,
     discovery: DiscoveryState,
     onDiscover: () -> Unit,
+    onPair: (code: String, manualUrl: String) -> Unit,
     onSave: (JarvisSettings) -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -56,9 +57,17 @@ fun SettingsScreen(
     var pcRemoteUrl by rememberSaveable { mutableStateOf(initial.pcRemoteUrl) }
     var pcToken by rememberSaveable { mutableStateOf(initial.pcToken) }
     var showSecrets by rememberSaveable { mutableStateOf(false) }
+    var showAdvanced by rememberSaveable { mutableStateOf(initial.pcToken.isNotBlank() && initial.pcName.isBlank()) }
+    var pairCode by rememberSaveable { mutableStateOf("") }
 
     // A busca na rede preenche o endereço sozinha.
     LaunchedEffect(discovery.foundUrl) { discovery.foundUrl?.let { pcUrl = it } }
+    // Pareou com a tela aberta: puxa o token e os endereços novos (senão o Salvar gravaria os antigos).
+    LaunchedEffect(initial.pcToken, initial.pcUrl, initial.pcRemoteUrl) {
+        pcToken = initial.pcToken
+        pcUrl = initial.pcUrl
+        pcRemoteUrl = initial.pcRemoteUrl
+    }
     BackHandler(onBack = onCancel)
 
     Column(
@@ -101,18 +110,42 @@ fun SettingsScreen(
         }
 
         Section("Computador")
+        if (initial.pcName.isNotBlank()) Hint("Pareado com: ${initial.pcName}")
         Hint(
-            "Rode o pc-agent/jarvis_agent.py no PC. Ele mostra o token no terminal. " +
-                "Com o token salvo, o app acha o PC na rede sozinho, mesmo se o IP mudar."
+            "Parear com o PC: clique no ícone do Jarvis perto do relógio do Windows, veja o código de 6 dígitos " +
+                "e digite aqui. Não precisa saber IP nem token."
         )
-        Field("Token do PC", pcToken, { pcToken = it }, secret = !showSecrets)
-        Field("Endereço do PC em casa (opcional)", pcUrl, { pcUrl = it }, keyboard = KeyboardType.Uri)
-        OutlinedButton(onClick = onDiscover, enabled = !discovery.searching) {
-            Text(if (discovery.searching) "Procurando…" else "Procurar PC na rede")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedTextField(
+                value = pairCode,
+                onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+                label = { Text("Código") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                colors = fieldColors(),
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = { onPair(pairCode, pcRemoteUrl) },
+                enabled = pairCode.length == 6 && !discovery.searching,
+                colors = ButtonDefaults.buttonColors(containerColor = JarvisColors.Cyan),
+                modifier = Modifier.padding(top = 8.dp),
+            ) { Text(if (discovery.searching) "Pareando…" else "Parear", color = JarvisColors.Background) }
         }
         discovery.message?.let { Hint(it) }
         Hint("Fora de casa: instale o Tailscale no PC e no celular e coloque aqui o endereço dele, ex.: http://meu-pc:8765")
         Field("Endereço do PC fora de casa (Tailscale)", pcRemoteUrl, { pcRemoteUrl = it }, keyboard = KeyboardType.Uri)
+
+        TextButton(onClick = { showAdvanced = !showAdvanced }) {
+            Text(if (showAdvanced) "Esconder opções avançadas" else "Opções avançadas do PC", color = JarvisColors.TextMuted)
+        }
+        if (showAdvanced) {
+            Field("Token do PC", pcToken, { pcToken = it }, secret = !showSecrets)
+            Field("Endereço do PC em casa", pcUrl, { pcUrl = it }, keyboard = KeyboardType.Uri)
+            OutlinedButton(onClick = onDiscover, enabled = !discovery.searching) {
+                Text(if (discovery.searching) "Procurando…" else "Procurar PC na rede")
+            }
+        }
 
         TextButton(onClick = { showSecrets = !showSecrets }) {
             Text(if (showSecrets) "Ocultar chaves" else "Mostrar chaves", color = JarvisColors.TextMuted)
@@ -123,8 +156,9 @@ fun SettingsScreen(
             OutlinedButton(onClick = onCancel) { Text("Cancelar") }
             Button(
                 onClick = {
+                    // copy(): preserva o que a tela não edita (nome e MACs do PC pareado).
                     onSave(
-                        JarvisSettings(
+                        initial.copy(
                             provider = provider,
                             geminiKey = geminiKey,
                             geminiModel = geminiModel,
@@ -170,14 +204,17 @@ private fun Field(
             keyboardType = if (secret) KeyboardType.Password else keyboard,
             autoCorrectEnabled = false,
         ),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = JarvisColors.TextPrimary,
-            unfocusedTextColor = JarvisColors.TextPrimary,
-            focusedBorderColor = JarvisColors.Cyan,
-            focusedLabelColor = JarvisColors.Cyan,
-            unfocusedLabelColor = JarvisColors.TextMuted,
-            cursorColor = JarvisColors.Cyan,
-        ),
+        colors = fieldColors(),
         modifier = Modifier.fillMaxWidth(),
     )
 }
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = JarvisColors.TextPrimary,
+    unfocusedTextColor = JarvisColors.TextPrimary,
+    focusedBorderColor = JarvisColors.Cyan,
+    focusedLabelColor = JarvisColors.Cyan,
+    unfocusedLabelColor = JarvisColors.TextMuted,
+    cursorColor = JarvisColors.Cyan,
+)

@@ -50,6 +50,8 @@ fun JarvisScreen(
     onConversationModeChange: (Boolean) -> Unit,
     onPcStatusTap: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenUpdate: (String) -> Unit = {},
+    onDismissUpdate: () -> Unit = {},
 ) {
     Column(
         modifier = Modifier
@@ -80,6 +82,25 @@ fun JarvisScreen(
             )
         }
         PcIndicator(status = state.pcStatus, toolCount = state.pcToolCount, onClick = onPcStatusTap)
+        state.update?.let { up ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(JarvisColors.Surface)
+                    .clickable { onOpenUpdate(up.apkUrl.ifBlank { up.page }) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    "Versão ${up.version} disponível · toque para baixar",
+                    color = JarvisColors.Cyan,
+                    fontSize = 13.sp,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text("✕", color = JarvisColors.TextMuted, fontSize = 13.sp, modifier = Modifier.clickable { onDismissUpdate() })
+            }
+        }
 
         MessageList(messages = state.messages, modifier = Modifier.weight(1f).fillMaxWidth())
 

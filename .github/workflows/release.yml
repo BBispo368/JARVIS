@@ -1,0 +1,125 @@
+# Testa, monta o JarvisAgent.exe (Windows) e o APK assinado, e publica os dois em Releases
+# quando a versão em pc-agent/jarvis_pc/__init__.py ainda não tem release.
+name: Build e release
+
+on:
+  push:
+    branches: ["claude/wonderful-turing-v69e81", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(python3 -c "import re;print(re.search(r'VERSION\s*=\s*\"([0-9.]+)\"', open('pc-agent/jarvis_pc/__init__.py').read()).group(1))")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release=false" >> "$GITHUB_OUTPUT"; echo "v$V já publicada"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"; echo "v$V será publicada"
+          fi
+
+  agent-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Testes do agente (inclui os que só rodam no Windows)
+        working-directory: pc-agent
+        run: python -m unittest -v test_jarvis_agent test_pairing test_windows_smoke
+      - name: Monta o JarvisAgent.exe
+        working-directory: pc-agent
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller pystray pillow
+          python build/make_icon.py build/jarvis.ico
+          pyinstaller --noconfirm --onefile --noconsole --name JarvisAgent --icon build/jarvis.ico --paths . --collect-submodules jarvis_pc --hidden-import pystray._win32 jarvis_agent.py
+      - name: Testa o .exe montado (sobe e responde /info)
+        working-directory: pc-agent
+        shell: pwsh
+        run: |
+          $env:JARVIS_NO_SETUP = "1"
+          $p = Start-Process -FilePath dist\JarvisAgent.exe -ArgumentList "--console" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Seconds 2
+            try { $r = Invoke-RestMethod http://127.0.0.1:8765/info; Write-Host ($r | ConvertTo-Json); $ok = $true; break } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          Get-Content "$env:APPDATA\Jarvis\agent.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
+          if (-not $ok) { throw "o .exe não respondeu em /info" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JarvisAgent-exe
+          path: pc-agent/dist/JarvisAgent.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0" > /dev/null
+      - name: Chave de assinatura (secret JARVIS_KEYSTORE_B64)
+        env:
+          KEYSTORE_B64: ${{ secrets.JARVIS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/jarvis.keystore"
+            echo "JARVIS_KEYSTORE_PATH=$RUNNER_TEMP/jarvis.keystore" >> "$GITHUB_ENV"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Secret JARVIS_KEYSTORE_B64 ausente: o APK não será publicado (veja o README)."
+            echo "SIGNED=false" >> "$GITHUB_ENV"
+          fi
+      - name: Testes e APK
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew --no-configuration-cache testDebugUnitTest assembleRelease
+      - uses: actions/upload-artifact@v4
+        if: env.SIGNED == 'true'
+        with:
+          name: Jarvis-apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+  release:
+    needs: [version, agent-windows, android]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Publica a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          files="out/JarvisAgent-exe/JarvisAgent.exe"
+          if [ -f out/Jarvis-apk/app-release.apk ]; then
+            cp out/Jarvis-apk/app-release.apk "out/Jarvis-$V.apk"; files="$files out/Jarvis-$V.apk"
+          fi
+          cat > notes.md <<NOTES
+          **No celular:** baixe o \`Jarvis-$V.apk\` por aqui mesmo e toque nele para instalar (por cima da versão antiga).
+
+          **No PC (Windows):** baixe o \`JarvisAgent.exe\` e abra. Na primeira vez ele instala; nas próximas, atualiza.
+          O Windows pode mostrar "O Windows protegeu o computador": clique em *Mais informações* → *Executar assim mesmo*.
+          NOTES
+          gh release create "v$V" $files --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Jarvis $V" --notes-file notes.md

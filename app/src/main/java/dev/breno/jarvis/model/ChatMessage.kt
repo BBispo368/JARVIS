@@ -1,6 +1,7 @@
 package dev.breno.jarvis.model
 
 import dev.breno.jarvis.settings.JarvisSettings
+import dev.breno.jarvis.update.UpdateInfo
 
 /** Papel da mensagem, com o nome exato usado pela Messages API. */
 enum class Role(val apiName: String) {
@@ -54,4 +55,6 @@ data class JarvisUiState(
     val settings: JarvisSettings = JarvisSettings(),
     val showSettings: Boolean = false,
     val discovery: DiscoveryState = DiscoveryState(),
+    /** Versão nova disponível nos Releases (mostra um aviso no topo). */
+    val update: UpdateInfo? = null,
 )

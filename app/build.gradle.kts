@@ -13,6 +13,17 @@ val localProps = Properties().apply {
 fun localProp(name: String, default: String = ""): String =
     localProps.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() } ?: default
 
+// Versão única do projeto: a mesma do agente do PC (pc-agent/jarvis_pc/__init__.py).
+val jarvisVersion: String = Regex("""VERSION\s*=\s*"([0-9.]+)"""")
+    .find(rootProject.file("pc-agent/jarvis_pc/__init__.py").readText())
+    ?.groupValues?.get(1) ?: "0.0.0"
+val jarvisVersionCode: Int = jarvisVersion.split(".").map { it.toIntOrNull() ?: 0 }
+    .let { (it + listOf(0, 0, 0)).take(3) }
+    .let { (maj, min, pat) -> maj * 10000 + min * 100 + pat }
+
+// Assinatura dos APKs publicados: chave vinda do secret JARVIS_KEYSTORE_B64 (decodificada pelo CI).
+val releaseKeystore: String? = System.getenv("JARVIS_KEYSTORE_PATH")?.takeIf { file(it).exists() }
+
 // Escapa pra virar um literal String válido em Java/Kotlin no BuildConfig.
 fun String.asBuildConfigString(): String =
     "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -25,8 +36,8 @@ android {
         applicationId = "dev.breno.jarvis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = jarvisVersionCode
+        versionName = jarvisVersion
 
         buildConfigField("String", "CLAUDE_API_KEY", localProp("CLAUDE_API_KEY").asBuildConfigString())
         buildConfigField(
@@ -43,8 +54,21 @@ android {
         buildConfigField("String", "PC_AGENT_TOKEN", localProp("PC_AGENT_TOKEN").asBuildConfigString())
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("JARVIS_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("JARVIS_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("JARVIS_KEY_PASSWORD") ?: "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // Sem a chave (build local), o release é assinado com a chave de debug da máquina.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

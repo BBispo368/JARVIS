@@ -16,6 +16,8 @@ import dev.breno.jarvis.model.PcStatus
 import dev.breno.jarvis.model.Role
 import dev.breno.jarvis.pc.PcAgentClient
 import dev.breno.jarvis.pc.PcDiscovery
+import dev.breno.jarvis.pc.PcPairing
+import dev.breno.jarvis.update.UpdateChecker
 import dev.breno.jarvis.settings.JarvisSettings
 import dev.breno.jarvis.settings.Provider
 import dev.breno.jarvis.settings.SettingsStore
@@ -100,6 +102,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(error = MISSING_KEY_ERROR, showSettings = true) }
         }
         refreshPcTools()
+        viewModelScope.launch { _state.update { it.copy(update = UpdateChecker.check()) } }
+    }
+
+    fun dismissUpdate() {
+        _state.update { it.copy(update = null) }
     }
 
     // ---------------------------------------------------------------- orb
@@ -171,6 +178,69 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
         closeSettings()
         refreshPcTools()
+    }
+
+    /**
+     * Pareamento: você só digita o código que aparece no PC. O app tenta os endereços que já conhece
+     * e os PCs que a busca na rede encontrar, até um aceitar o código.
+     */
+    fun pairWithCode(code: String, manualUrl: String) {
+        val clean = code.filter(Char::isDigit)
+        if (clean.length != 6) {
+            _state.update { it.copy(discovery = DiscoveryState(message = "O código tem 6 dígitos.")) }
+            return
+        }
+        if (discoveryJob?.isActive == true) return
+        _state.update { it.copy(discovery = DiscoveryState(searching = true, message = "Procurando o PC…")) }
+        discoveryJob = viewModelScope.launch {
+            val candidates = buildList {
+                manualUrl.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                addAll(runCatching { PcDiscovery.discover() }.getOrDefault(emptyList()).map { it.url })
+                add(settings.pcUrl)
+                add(settings.pcRemoteUrl)
+            }.filter { it.isNotBlank() }.map { it.trimEnd('/') }.distinct()
+
+            if (candidates.isEmpty()) {
+                _state.update {
+                    it.copy(discovery = DiscoveryState(message = "Não achei o PC na rede. O Jarvis Agent está aberto? " +
+                        "Se estiver fora de casa, preencha o endereço do Tailscale e tente de novo."))
+                }
+                return@launch
+            }
+            var lastError: String? = null
+            for (url in candidates) {
+                val result = try {
+                    PcPairing.pair(url, clean, android.os.Build.MODEL ?: "celular")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastError = e.message
+                    null
+                } ?: continue
+
+                val updated = settings.copy(
+                    pcUrl = result.url,
+                    pcToken = result.token,
+                    pcName = result.name,
+                    pcMacs = result.macs.joinToString(","),
+                    pcRemoteUrl = result.remoteUrl.ifBlank { settings.pcRemoteUrl },
+                )
+                settingsStore.save(updated)
+                pcTools = emptyList()
+                _state.update {
+                    it.copy(
+                        settings = updated,
+                        discovery = DiscoveryState(message = "Pareado com ${result.name}!", foundUrl = result.url),
+                    )
+                }
+                refreshPcTools()
+                return@launch
+            }
+            _state.update {
+                it.copy(discovery = DiscoveryState(message = lastError?.let { e -> "Não deu: $e" }
+                    ?: "Código errado ou expirado. Confira o código no ícone do Jarvis perto do relógio."))
+            }
+        }
     }
 
     /** Botão "Procurar PC na rede" da tela de Ajustes. */

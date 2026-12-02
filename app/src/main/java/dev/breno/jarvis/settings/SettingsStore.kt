@@ -26,6 +26,10 @@ data class JarvisSettings(
     /** Endereço do PC fora de casa (ex.: Tailscale). Nunca é sobrescrito pela busca. */
     val pcRemoteUrl: String = "",
     val pcToken: String = "",
+    /** Nome do PC pareado (só para mostrar). */
+    val pcName: String = "",
+    /** MACs do PC, separados por vírgula (para ligar o PC à distância com Wake-on-LAN). */
+    val pcMacs: String = "",
 ) {
     /** Chave do provedor escolhido. */
     val activeKey: String get() = if (provider == Provider.GEMINI) geminiKey else apiKey
@@ -54,6 +58,8 @@ class SettingsStore(context: Context) {
         pcUrl = prefs.getString(KEY_PC_URL, null) ?: BuildConfig.PC_AGENT_URL,
         pcRemoteUrl = prefs.getString(KEY_PC_REMOTE, null) ?: BuildConfig.PC_AGENT_REMOTE_URL,
         pcToken = prefs.getString(KEY_PC_TOKEN, null) ?: BuildConfig.PC_AGENT_TOKEN,
+        pcName = prefs.getString(KEY_PC_NAME, null).orEmpty(),
+        pcMacs = prefs.getString(KEY_PC_MACS, null).orEmpty(),
     )
 
     fun save(s: JarvisSettings) {
@@ -66,6 +72,8 @@ class SettingsStore(context: Context) {
             .putString(KEY_PC_URL, s.pcUrl.trim())
             .putString(KEY_PC_REMOTE, s.pcRemoteUrl.trim())
             .putString(KEY_PC_TOKEN, s.pcToken.trim())
+            .putString(KEY_PC_NAME, s.pcName)
+            .putString(KEY_PC_MACS, s.pcMacs)
             .apply()
     }
 
@@ -78,5 +86,7 @@ class SettingsStore(context: Context) {
         const val KEY_PC_URL = "pc_url"
         const val KEY_PC_REMOTE = "pc_remote_url"
         const val KEY_PC_TOKEN = "pc_token"
+        const val KEY_PC_NAME = "pc_name"
+        const val KEY_PC_MACS = "pc_macs"
     }
 }

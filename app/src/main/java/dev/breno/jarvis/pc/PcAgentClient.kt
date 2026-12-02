@@ -82,6 +82,49 @@ class PcAgentClient(
     }
 }
 
+/** O que o PC devolve ao parear com o código de 6 dígitos. */
+data class PairResult(
+    val url: String,
+    val token: String,
+    val name: String,
+    val remoteUrl: String,
+    val macs: List<String>,
+)
+
+object PcPairing {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * Troca o código pelo token do agente em [url]. Devolve null se esse PC recusou o código
+     * (pode ser outro PC da rede); lança [IOException] com mensagem amigável em outros erros.
+     */
+    suspend fun pair(url: String, code: String, device: String): PairResult? = withContext(Dispatchers.IO) {
+        val base = url.trim().trimEnd('/').toHttpUrlOrNull() ?: throw IOException("endereço inválido: $url")
+        val body = JSONObject().put("code", code.trim()).put("device", device).toString().toRequestBody(JSON)
+        val request = Request.Builder().url(base.newBuilder().addPathSegment("pair").build()).post(body).build()
+        http.newCall(request).execute().use { resp ->
+            val json = runCatching { JSONObject(resp.body.string()) }.getOrNull()
+            when {
+                resp.code == 403 || resp.code == 404 -> null
+                resp.code == 429 -> throw IOException("muitas tentativas erradas; espere 30 segundos")
+                !resp.isSuccessful || json == null -> throw IOException("o PC respondeu HTTP ${resp.code}")
+                else -> PairResult(
+                    url = base.toString().trimEnd('/'),
+                    token = json.getString("token"),
+                    name = json.optString("name"),
+                    remoteUrl = json.optString("remote_url"),
+                    macs = json.optJSONArray("macs")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty(),
+                )
+            }
+        }
+    }
+
+    private val JSON = "application/json".toMediaType()
+}
+
 /** Ferramenta anunciada pelo PC; executar = POST /tools/{name}. */
 class RemoteTool(
     override val name: String,

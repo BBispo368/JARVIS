@@ -1,6 +1,8 @@
 package dev.breno.jarvis
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -34,6 +36,7 @@ class MainActivity : ComponentActivity() {
                         initial = state.settings,
                         discovery = state.discovery,
                         onDiscover = viewModel::discoverPc,
+                        onPair = viewModel::pairWithCode,
                         onSave = viewModel::saveSettings,
                         onCancel = viewModel::closeSettings,
                     )
@@ -44,10 +47,16 @@ class MainActivity : ComponentActivity() {
                         onConversationModeChange = viewModel::setConversationMode,
                         onPcStatusTap = viewModel::refreshPcTools,
                         onOpenSettings = viewModel::openSettings,
+                        onOpenUpdate = ::openUrl,
+                        onDismissUpdate = viewModel::dismissUpdate,
                     )
                 }
             }
         }
+    }
+
+    private fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
 
     private fun onOrbTap() {

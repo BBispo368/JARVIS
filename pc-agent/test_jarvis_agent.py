@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-import jarvis_agent as ja
+import jarvis_pc.agent as ja
 
 TOKEN = "segredo-de-teste"
 CFG = {
