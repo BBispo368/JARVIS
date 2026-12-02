@@ -6,7 +6,17 @@ import androidx.lifecycle.viewModelScope
 import dev.breno.jarvis.agent.ConversationHistory
 import dev.breno.jarvis.agent.JarvisAgent
 import dev.breno.jarvis.agent.JarvisTool
+import dev.breno.jarvis.agent.PermissionBroker
 import dev.breno.jarvis.api.ClaudeClient
+import dev.breno.jarvis.api.MessagesApi
+import dev.breno.jarvis.memory.MemoryStore
+import dev.breno.jarvis.tools.CalendarTools
+import dev.breno.jarvis.tools.ContactTools
+import dev.breno.jarvis.tools.DeviceTools
+import dev.breno.jarvis.tools.WebSearcher
+import dev.breno.jarvis.tools.WebTools
+import org.json.JSONObject
+import java.io.File
 import dev.breno.jarvis.api.GeminiClient
 import dev.breno.jarvis.model.ChatMessage
 import dev.breno.jarvis.model.DiscoveryState
@@ -51,9 +61,20 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
     val state: StateFlow<JarvisUiState> = _state.asStateFlow()
     private val settings: JarvisSettings get() = _state.value.settings
 
-    private var agent = newAgent(settings)
+    private var client: MessagesApi = newClient(settings)
+    private var agent = JarvisAgent(client)
     private val history = ConversationHistory(maxMessages = MAX_HISTORY)
-    private val phoneTools: List<JarvisTool> = PhoneTools.all(application)
+    private val historyFile = File(application.filesDir, "history.json")
+
+    /** Ferramentas pedem permissões (contatos, agenda…) por aqui; a Activity mostra o pedido. */
+    val permissions = PermissionBroker(application)
+    val memory = MemoryStore(application)
+    private val phoneTools: List<JarvisTool> = PhoneTools.all(application) +
+        ContactTools(application, permissions).tools +
+        CalendarTools(application, permissions).tools +
+        DeviceTools(application).tools +
+        WebTools({ WebTools.phoneLocation(application, permissions) }, { settings.city }, { client as? WebSearcher }).tools +
+        memory.tools()
 
     private var pcTools: List<JarvisTool> = emptyList()
     private var pcJob: Job? = null
@@ -101,6 +122,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         if (settings.activeKey.isBlank()) {
             _state.update { it.copy(error = MISSING_KEY_ERROR, showSettings = true) }
         }
+        loadHistory()
         refreshPcTools()
         viewModelScope.launch { _state.update { it.copy(update = UpdateChecker.check()) } }
     }
@@ -163,11 +185,11 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         )
         // Cada provedor tem seu formato de histórico: trocar de IA começa uma conversa nova.
         if (clean.provider != settings.provider || clean.activeModel() != settings.activeModel()) {
-            history.clear()
-            _state.update { it.copy(messages = emptyList()) }
+            clearConversation()
         }
         settingsStore.save(clean)
-        agent = newAgent(clean)
+        client = newClient(clean)
+        agent = JarvisAgent(client)
         pcTools = emptyList()
         pcJob?.cancel()
         _state.update {
@@ -367,7 +389,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         requestJob = viewModelScope.launch {
             try {
                 val result = currentAgent.runTurn(
-                    system = systemPrompt(pcOnline),
+                    system = systemPrompt(pcOnline, memory.promptBlock()),
                     history = history.window(),
                     userText = text,
                     tools = tools,
@@ -381,6 +403,7 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                     onToolStart = { tool -> _state.update { it.copy(activity = tool.label) } },
                 )
                 history.addTurn(result.messages)
+                saveHistory()
                 showReply(replyId, result.text)
                 splitter.flush().takeIf { it.isNotBlank() }?.let(::speakSentence)
                 if (result.unstreamedTail.isNotBlank()) speakSentence(result.unstreamedTail)
@@ -450,6 +473,37 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // ------------------------------------------------------------ histórico
+
+    /** Apaga a conversa (tela e histórico salvo). A memória de fatos continua. */
+    fun clearConversation() {
+        history.clear()
+        runCatching { historyFile.delete() }
+        _state.update { it.copy(messages = emptyList()) }
+    }
+
+    fun clearMemory() = memory.clear()
+
+    private fun saveHistory() {
+        val json = JSONObject().put("provider", settings.provider.id).put("turns", history.toJson()).toString()
+        viewModelScope.launch(Dispatchers.IO) { runCatching { historyFile.writeText(json) } }
+    }
+
+    private fun loadHistory() {
+        val json = runCatching { JSONObject(historyFile.readText()) }.getOrNull() ?: return
+        if (json.optString("provider") != settings.provider.id) return
+        history.load(json.optJSONArray("turns") ?: return)
+        val bubbles = history.allTurns().flatMap { turn ->
+            val user = turn.first().optString("content")
+            val reply = ClaudeClient.extractText(turn.last().optJSONArray("content") ?: org.json.JSONArray())
+            listOfNotNull(
+                user.takeIf { it.isNotBlank() }?.let { ChatMessage(nextId++, Role.USER, it) },
+                reply.takeIf { it.isNotBlank() }?.let { ChatMessage(nextId++, Role.ASSISTANT, it) },
+            )
+        }
+        _state.update { it.copy(messages = bubbles) }
+    }
+
     override fun onCleared() {
         requestJob?.cancel()
         pcJob?.cancel()
@@ -465,12 +519,10 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
 
         private fun JarvisSettings.activeModel() = if (provider == Provider.GEMINI) geminiModel else model
 
-        private fun newAgent(s: JarvisSettings) = JarvisAgent(
-            when (s.provider) {
-                Provider.GEMINI -> GeminiClient(apiKey = s.geminiKey, model = s.geminiModel)
-                Provider.CLAUDE -> ClaudeClient(apiKey = s.apiKey, model = s.model)
-            }
-        )
+        private fun newClient(s: JarvisSettings): MessagesApi = when (s.provider) {
+            Provider.GEMINI -> GeminiClient(apiKey = s.geminiKey, model = s.geminiModel)
+            Provider.CLAUDE -> ClaudeClient(apiKey = s.apiKey, model = s.model)
+        }
 
         private const val SYSTEM_PROMPT =
             "Você é o Jarvis, assistente pessoal do Breno. Responda sempre em português do Brasil, " +
@@ -479,18 +531,23 @@ class JarvisViewModel(application: Application) : AndroidViewModel(application) 
                 "chame-o de 'senhor' de vez em quando. Se não puder fazer algo, diga em uma frase."
 
         private const val TOOLS_PROMPT =
-            "Você tem ferramentas para agir no celular (prefixo phone_) e no computador do Breno (prefixo pc_). " +
+            "Você tem ferramentas para agir no celular (phone_), no computador do Breno (pc_), buscar informação " +
+                "atual na internet (web_: clima, cotações, notícias, pesquisa) e guardar fatos (memory_). " +
                 "Quando ele pedir uma ação, use a ferramenta certa sem pedir permissão e depois confirme em uma " +
-                "frase curta o que fez. Se uma ferramenta falhar, diga o motivo em uma frase. Antes de algo " +
-                "irreversível, como desligar ou reiniciar o computador, pergunte se ele tem certeza."
+                "frase curta o que fez. Para fatos atuais (placares, preços, notícias, horários) use web_ em vez de " +
+                "chutar. Se uma ferramenta falhar, diga o motivo em uma frase. Antes de algo irreversível (desligar " +
+                "ou reiniciar o PC, encerrar programa à força, esvaziar a lixeira), pergunte se ele tem certeza e só " +
+                "depois chame com confirmed=true. Se ele contar algo pessoal duradouro (gostos, pessoas, rotina), " +
+                "guarde com memory_save sem anunciar."
 
         private val DATE_FORMAT =
             DateTimeFormatter.ofPattern("EEEE, d 'de' MMMM 'de' yyyy, HH:mm", Locale.forLanguageTag("pt-BR"))
 
-        private fun systemPrompt(pcOnline: Boolean): String {
+        private fun systemPrompt(pcOnline: Boolean, memoryBlock: String): String {
             val pcLine = if (pcOnline) "O computador do Breno está conectado."
             else "O computador do Breno está desconectado agora; as ferramentas pc_ não estão disponíveis."
-            return "$SYSTEM_PROMPT\n\n$TOOLS_PROMPT $pcLine\n\n" +
+            val memory = if (memoryBlock.isBlank()) "" else "\n\n$memoryBlock"
+            return "$SYSTEM_PROMPT\n\n$TOOLS_PROMPT $pcLine$memory\n\n" +
                 "Data e hora atuais: ${LocalDateTime.now().format(DATE_FORMAT)}."
         }
     }

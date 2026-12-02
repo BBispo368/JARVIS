@@ -47,6 +47,9 @@ fun SettingsScreen(
     onPair: (code: String, manualUrl: String) -> Unit,
     onSave: (JarvisSettings) -> Unit,
     onCancel: () -> Unit,
+    onClearConversation: () -> Unit = {},
+    onClearMemory: () -> Unit = {},
+    memoryCount: Int = 0,
 ) {
     var provider by rememberSaveable { mutableStateOf(initial.provider) }
     var geminiKey by rememberSaveable { mutableStateOf(initial.geminiKey) }
@@ -56,6 +59,8 @@ fun SettingsScreen(
     var pcUrl by rememberSaveable { mutableStateOf(initial.pcUrl) }
     var pcRemoteUrl by rememberSaveable { mutableStateOf(initial.pcRemoteUrl) }
     var pcToken by rememberSaveable { mutableStateOf(initial.pcToken) }
+    var city by rememberSaveable { mutableStateOf(initial.city) }
+    var cleared by rememberSaveable { mutableStateOf("") }
     var showSecrets by rememberSaveable { mutableStateOf(false) }
     var showAdvanced by rememberSaveable { mutableStateOf(initial.pcToken.isNotBlank() && initial.pcName.isBlank()) }
     var pairCode by rememberSaveable { mutableStateOf("") }
@@ -147,6 +152,15 @@ fun SettingsScreen(
             }
         }
 
+        Section("Celular e conversa")
+        Field("Cidade para o clima (vazio = localização do celular)", city, { city = it })
+        Hint("O Jarvis lembra $memoryCount fato(s) sobre você e guarda a conversa ao fechar o app.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onClearConversation(); cleared = "Conversa apagada." }) { Text("Apagar conversa") }
+            OutlinedButton(onClick = { onClearMemory(); cleared = "Memória apagada." }) { Text("Esquecer tudo") }
+        }
+        if (cleared.isNotEmpty()) Hint(cleared)
+
         TextButton(onClick = { showSecrets = !showSecrets }) {
             Text(if (showSecrets) "Ocultar chaves" else "Mostrar chaves", color = JarvisColors.TextMuted)
         }
@@ -167,6 +181,7 @@ fun SettingsScreen(
                             pcUrl = pcUrl,
                             pcRemoteUrl = pcRemoteUrl,
                             pcToken = pcToken,
+                            city = city,
                         )
                     )
                 },

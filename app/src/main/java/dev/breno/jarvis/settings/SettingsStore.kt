@@ -30,6 +30,8 @@ data class JarvisSettings(
     val pcName: String = "",
     /** MACs do PC, separados por vírgula (para ligar o PC à distância com Wake-on-LAN). */
     val pcMacs: String = "",
+    /** Cidade padrão para o clima (vazio = localização do celular). */
+    val city: String = "",
 ) {
     /** Chave do provedor escolhido. */
     val activeKey: String get() = if (provider == Provider.GEMINI) geminiKey else apiKey
@@ -60,6 +62,7 @@ class SettingsStore(context: Context) {
         pcToken = prefs.getString(KEY_PC_TOKEN, null) ?: BuildConfig.PC_AGENT_TOKEN,
         pcName = prefs.getString(KEY_PC_NAME, null).orEmpty(),
         pcMacs = prefs.getString(KEY_PC_MACS, null).orEmpty(),
+        city = prefs.getString(KEY_CITY, null).orEmpty(),
     )
 
     fun save(s: JarvisSettings) {
@@ -74,6 +77,7 @@ class SettingsStore(context: Context) {
             .putString(KEY_PC_TOKEN, s.pcToken.trim())
             .putString(KEY_PC_NAME, s.pcName)
             .putString(KEY_PC_MACS, s.pcMacs)
+            .putString(KEY_CITY, s.city.trim())
             .apply()
     }
 
@@ -88,5 +92,6 @@ class SettingsStore(context: Context) {
         const val KEY_PC_TOKEN = "pc_token"
         const val KEY_PC_NAME = "pc_name"
         const val KEY_PC_MACS = "pc_macs"
+        const val KEY_CITY = "city"
     }
 }

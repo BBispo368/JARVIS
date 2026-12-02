@@ -13,6 +13,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import dev.breno.jarvis.tools.WebSearcher
 import java.io.IOException
 import kotlin.coroutines.coroutineContext
 
@@ -30,7 +31,7 @@ class GeminiClient(
     fallbackModels: List<String> = DEFAULT_FALLBACKS,
     private val retryDelayMs: Long = 800,
     private val clock: () -> Long = System::currentTimeMillis,
-) : MessagesApi {
+) : MessagesApi, WebSearcher {
 
     /** Modelo escolhido em Ajustes primeiro; os outros só entram se ele estiver sobrecarregado/sem cota. */
     private val models = (listOf(model) + fallbackModels).distinct()
@@ -100,6 +101,43 @@ class GeminiClient(
     }
 
     private class ThinkingNotSupported : Exception()
+
+    /** Pesquisa com o Google Search embutido no Gemini (chamada separada, só com essa ferramenta). */
+    override suspend fun searchAnswer(question: String): String = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) throw ClaudeException("Chave do Gemini não configurada.")
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
+                "Responda em português do Brasil, em 2 a 4 frases, com os fatos mais atuais e a data quando importar."))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user")
+                .put("parts", JSONArray().put(JSONObject().put("text", question)))))
+            .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        var lastError = "sem resposta"
+        for (model in models.drop(activeIndex) + models.take(activeIndex)) {
+            val request = Request.Builder()
+                .url("$baseUrl/models/$model:generateContent")
+                .header("x-goog-api-key", apiKey)
+                .post(body.toString().toRequestBody(JSON))
+                .build()
+            val (code, raw) = try {
+                http.newCall(request).execute().use { it.code to it.body.string() }
+            } catch (e: IOException) {
+                throw ClaudeException("Falha de rede na pesquisa: ${e.message}", e)
+            }
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            if (code in 200..299 && json != null) {
+                val parts = json.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                val text = (0 until (parts?.length() ?: 0)).mapNotNull { parts?.optJSONObject(it)?.optString("text") }
+                    .joinToString("").trim()
+                if (text.isNotEmpty()) return@withContext text
+                lastError = "a pesquisa voltou vazia"
+                continue
+            }
+            val err = json?.optJSONObject("error")
+            lastError = errorMessage(code, err?.optString("status").orEmpty(), err?.optString("message").orEmpty())
+            if (code != 429 && code != 503 && code != 500 && code != 404) break
+        }
+        throw ClaudeException(lastError)
+    }
 
     /** Falha que vale a pena contornar trocando de modelo (sobrecarga, cota, modelo reserva inexistente). */
     private class Unavailable(val userMessage: String, val retrySameModel: Boolean) : Exception(userMessage)

@@ -33,6 +33,20 @@ class ConversationHistory(private val maxMessages: Int = 20) {
 
     fun clear() = turns.clear()
 
+    /** Turnos guardados (para reconstruir as bolhas do chat ao reabrir o app). */
+    fun allTurns(): List<List<JSONObject>> = turns.toList()
+
+    fun toJson(): JSONArray = JSONArray(turns.map { JSONArray(it) })
+
+    fun load(json: JSONArray) {
+        turns.clear()
+        for (i in 0 until json.length()) {
+            val arr = json.optJSONArray(i) ?: continue
+            val turn = (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+            if (turn.isNotEmpty() && turn.first().optString("role") == "user") turns.addLast(turn)
+        }
+    }
+
     /** Últimos turnos completos que cabem em [maxMessages] (sempre pelo menos o mais recente). */
     fun window(): List<JSONObject> {
         val selected = ArrayDeque<List<JSONObject>>()
