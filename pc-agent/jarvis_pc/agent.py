@@ -90,6 +90,8 @@ def default_config() -> Dict[str, Any]:
         "apps": {},
         # nome -> {"description": "...", "command": "..."}
         "shortcuts": {},
+        # nome -> {"description": "...", "steps": [{"tool": "pc_open_app", "input": {"name": "Spotify"}}, ...]}
+        "routines": {},
     }
 
 
@@ -111,20 +113,36 @@ def load_config(path: Path) -> Dict[str, Any]:
 # Utilidades
 # --------------------------------------------------------------------------
 
+def decode_output(data: Optional[bytes]) -> str:
+    """Saída de programas: UTF-8 se for válido; senão a codificação do Windows (ANSI, depois OEM do cmd)."""
+    if not data:
+        return ""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    import locale  # noqa: PLC0415
+    for enc in (locale.getpreferredencoding(False), "oem" if SYSTEM == "Windows" else "latin-1"):
+        try:
+            return data.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
 def run(cmd: List[str], input_text: Optional[str] = None, timeout: int = 15) -> str:
     try:
-        proc = _sp_run(
-            cmd, input=input_text, capture_output=True, text=True, timeout=timeout,
-            encoding="utf-8", errors="replace",
-        )
+        proc = _sp_run(cmd, input=input_text.encode("utf-8") if input_text is not None else None,
+                       capture_output=True, timeout=timeout)
     except FileNotFoundError:
         raise ToolError(f"programa '{cmd[0]}' não encontrado neste PC")
     except subprocess.TimeoutExpired:
         raise ToolError("o comando demorou demais e foi interrompido")
+    stdout, stderr = decode_output(proc.stdout), decode_output(proc.stderr)
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[:300]
+        detail = (stderr or stdout or "").strip()[:300]
         raise ToolError(f"o comando falhou (código {proc.returncode}) {detail}".strip())
-    return proc.stdout.strip()
+    return stdout.strip()
 
 
 def which_first(*names: str) -> Optional[str]:
@@ -308,15 +326,13 @@ def make_run_shortcut(shortcuts: Dict[str, Dict[str, str]]) -> Callable[[Dict[st
         if not sc or not sc.get("command"):
             raise ToolError(f"atalho '{name}' não está no config.json")
         try:
-            proc = _sp_run(
-                sc["command"], shell=True, capture_output=True, text=True, timeout=60,
-                encoding="utf-8", errors="replace",
-            )
+            proc = _sp_run(sc["command"], shell=True, capture_output=True, timeout=60)
         except subprocess.TimeoutExpired:
             raise ToolError("o atalho demorou mais de 60 s e foi interrompido")
-        out = (proc.stdout or "").strip()
+        out = decode_output(proc.stdout).strip()
         if proc.returncode != 0:
-            raise ToolError(f"o atalho falhou (código {proc.returncode}) {truncate((proc.stderr or out).strip(), 300)}")
+            err = decode_output(proc.stderr).strip() or out
+            raise ToolError(f"o atalho falhou (código {proc.returncode}) {truncate(err, 300)}")
         return truncate(out) if out else f"Atalho {name} executado."
     return handler
 
@@ -746,6 +762,11 @@ def build_tools(cfg: Dict[str, Any], runtime: Any = None) -> Dict[str, Tool]:
             make_run_shortcut(shortcuts),
         ))
 
+    # Fase 2+: pacote de ferramentas, plugins da pasta plugins/ e servidores MCP do config.
+    from . import plugins, tools_pc  # noqa: PLC0415
+    tools += tools_pc.build(cfg, runtime)
+    if runtime is not None and cfg.get("plugins", True):
+        tools += plugins.load(cfg, runtime, [t.name for t in tools])
     return {t.name: t for t in tools}
 
 

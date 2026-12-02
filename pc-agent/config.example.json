@@ -19,5 +19,56 @@
       "description": "cancela um desligamento agendado",
       "command": "shutdown /a"
     }
+  },
+  "routines": {
+    "modo trabalho": {
+      "description": "abre e-mail, Teams e música calma",
+      "steps": [
+        {
+          "tool": "pc_open_url",
+          "input": {
+            "url": "https://mail.google.com"
+          }
+        },
+        {
+          "tool": "pc_open_app",
+          "input": {
+            "name": "Microsoft Teams"
+          }
+        },
+        {
+          "tool": "pc_play_music",
+          "input": {
+            "query": "lofi para trabalhar",
+            "service": "youtube"
+          }
+        }
+      ]
+    },
+    "modo jogo": {
+      "description": "fecha o navegador, abre a Steam e põe o volume em 60",
+      "steps": [
+        {
+          "tool": "pc_window",
+          "input": {
+            "name": "chrome",
+            "action": "close",
+            "all_matches": true
+          }
+        },
+        {
+          "tool": "pc_open_app",
+          "input": {
+            "name": "Steam"
+          }
+        },
+        {
+          "tool": "pc_volume",
+          "input": {
+            "level": 60
+          }
+        }
+      ]
+    }
   }
 }

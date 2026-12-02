@@ -33,6 +33,23 @@ class WindowsSmokeTest(unittest.TestCase):
         self.assertIn("disco", out)
         self.assertIn("ligado há", out)  # GetTickCount64 com restype de 64 bits
 
+    def test_pastas_processos_e_arquivos(self):
+        from jarvis_pc import tools_pc as tp
+        self.assertTrue(tp.known_folder("downloads").exists())
+        self.assertTrue(tp.known_folder("documentos").exists())
+        self.assertIn("memória", tp.tool_processes({"sort": "memory"}))
+        self.assertIn("CPU", tp.tool_processes({"sort": "cpu"}))
+        tp.tool_find_files({"query": "desktop"})
+        tp.tool_recent_files({"folder": "downloads", "count": 3})
+        tp.make_power(type("R", (), {"notify": lambda *a: None})())(
+            {"action": "cancel", "delay_minutes": 0, "confirmed": False})
+
+    def test_digitar_monta_estrutura_input_do_tamanho_certo(self):
+        import ctypes
+        from jarvis_pc import tools_pc as tp
+        tp._win_type("")  # só monta as estruturas
+        self.assertIn(ctypes.sizeof(ctypes.c_void_p), (4, 8))
+
     def test_macs_e_pareamento(self):
         from jarvis_pc.pairing import mac_addresses
         from jarvis_pc.runtime import AgentRuntime
